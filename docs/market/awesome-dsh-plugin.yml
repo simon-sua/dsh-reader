@@ -5,4 +5,4 @@ description:
   en: Offline reading panel inside DSH for EPUB, Markdown, plain text, Word and PDF, with themes, local fonts, focus mode and per-book progress.
   zh: 在 DSH 内离线阅读 EPUB、Markdown、纯文本、Word 与 PDF 的阅读面板，支持主题、本机字体、专注模式和按书保存进度。
 icon: https://raw.githubusercontent.com/simon-sua/dsh-reader/main/assets/icon-180.png
-tarball: https://github.com/simon-sua/dsh-reader/releases/download/v2.0.0/dsh-reader-2.0.0.tgz
+tarball: https://github.com/simon-sua/dsh-reader/releases/download/v2.1.0/dsh-reader-2.1.0.tgz

@@ -7,6 +7,17 @@ window.__ModuleLoader__.load({
 
     const decoder = new TextDecoder('utf-8');
     const SETTINGS_KEY = 'dsh-reader-settings-v1';
+    const TURN_COOLDOWN_MS = 450;
+
+    /**
+     * Boundary page-turn rule for continuous reading: pulling upward with the
+     * wheel/trackpad while already at the top of a non-first chapter lands on
+     * the previous chapter (positioned at its end). Only a bounded chapter cache
+     * is kept, never the whole rendered book.
+     */
+    function shouldTurnPrevious(scrollTop, deltaY, chapterIdx) {
+      return chapterIdx > 0 && deltaY < 0 && scrollTop <= 0.5;
+    }
 
     /**
      * Decode a text file the way desktop readers do: honour UTF-8/UTF-16 BOMs,
@@ -1892,6 +1903,9 @@ window.__ModuleLoader__.load({
       const lastScrollRef = useRef({ ts: 0, dir: 0 });
       const lastTopRef = useRef(0);
       const advancingRef = useRef(false);
+      const turnCooldownRef = useRef(0);
+      const programmaticScrollRef = useRef(false);
+      const programmaticTimerRef = useRef(null);
       const hintTimerRef = useRef(null);
       const latestRef = useRef({ book: null, chapterIdx: 0 });
       const chapterCacheRef = useRef(new Map());
@@ -2077,8 +2091,19 @@ window.__ModuleLoader__.load({
         if (!pending || !book || pending.idx !== chapterIdx) return undefined;
         const timer = window.setTimeout(() => {
           if (mainRef.current && pendingScrollRef.current === pending) {
-            mainRef.current.scrollTop = pending.scrollTop;
+            const el = mainRef.current;
+            const target =
+              pending.scrollTop === 'bottom' ? Math.max(0, el.scrollHeight - el.clientHeight) : pending.scrollTop;
+            programmaticScrollRef.current = true;
+            el.scrollTop = target;
             pendingScrollRef.current = null;
+            lastTopRef.current = target;
+            lastScrollRef.current = { ts: 0, dir: 0 };
+            if (programmaticTimerRef.current) window.clearTimeout(programmaticTimerRef.current);
+            programmaticTimerRef.current = window.setTimeout(() => {
+              programmaticScrollRef.current = false;
+            }, 180);
+            saveLastState(book, chapterIdx, target);
           }
         }, 80);
         return () => window.clearTimeout(timer);
@@ -2088,6 +2113,17 @@ window.__ModuleLoader__.load({
       function onScrollBody() {
         if (!book) return;
         const top = mainRef.current ? mainRef.current.scrollTop : 0;
+        if (programmaticScrollRef.current) {
+          // Landing on the bottom of the previous chapter is programmatic; it
+          // must not be mistaken for a downward gesture that triggers auto-next.
+          lastTopRef.current = top;
+          lastScrollRef.current = { ts: 0, dir: 0 };
+          if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = window.setTimeout(() => {
+            saveLastState(book, chapterIdx, mainRef.current ? mainRef.current.scrollTop : top);
+          }, 120);
+          return;
+        }
         lastScrollRef.current = { ts: Date.now(), dir: top >= lastTopRef.current ? 1 : -1 };
         lastTopRef.current = top;
         if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
@@ -2181,6 +2217,7 @@ window.__ModuleLoader__.load({
         const observer = new IntersectionObserver(
           (entries) => {
             if (!entries[0] || !entries[0].isIntersecting) return;
+            if (programmaticScrollRef.current) return;
             const rec = lastScrollRef.current;
             const freshlyScrolled = Date.now() - rec.ts < 1600 && rec.dir > 0;
             const overflowing = root.scrollHeight > root.clientHeight + 48;
@@ -2275,19 +2312,45 @@ window.__ModuleLoader__.load({
         reader.readAsArrayBuffer(file);
       }
 
-      function gotoChapter(index) {
+      function gotoChapter(index, opts) {
         if (!book) return;
         const clamped = Math.max(0, Math.min(book.chapters.length - 1, index));
+        const landBottom = !!(opts && opts.land === 'bottom') && clamped > 0;
         try {
           const parsed = cachedChapter(book, clamped);
           setChapter(parsed);
           setChapterIdx(clamped);
           setError('');
-          if (mainRef.current) mainRef.current.scrollTop = 0;
+          if (mainRef.current) {
+            programmaticScrollRef.current = true;
+            mainRef.current.scrollTop = 0;
+            lastTopRef.current = 0;
+            lastScrollRef.current = { ts: 0, dir: 0 };
+            if (programmaticTimerRef.current) window.clearTimeout(programmaticTimerRef.current);
+            programmaticTimerRef.current = window.setTimeout(() => {
+              programmaticScrollRef.current = false;
+            }, 180);
+          }
+          // Boundary hand-off: entering the previous chapter from below lands at
+          // its end, so continued upward scrolling reads backwards seamlessly.
+          pendingScrollRef.current = landBottom ? { idx: clamped, scrollTop: 'bottom' } : null;
           saveLastState(book, clamped, 0);
         } catch (e) {
           setError('读取章节失败：' + (e && e.message ? e.message : String(e)));
         }
+      }
+
+      /** A wheel/trackpad gesture that keeps pulling upward at a chapter's top flips to the previous chapter. */
+      function onReaderWheel(event) {
+        if (!book) return;
+        const el = mainRef.current;
+        if (!el || programmaticScrollRef.current) return;
+        if (!shouldTurnPrevious(el.scrollTop, event.deltaY, chapterIdx)) return;
+        const now = Date.now();
+        if (now - turnCooldownRef.current < TURN_COOLDOWN_MS) return;
+        turnCooldownRef.current = now;
+        if (event.cancelable && typeof event.preventDefault === 'function') event.preventDefault();
+        gotoChapter(chapterIdx - 1, { land: 'bottom' });
       }
 
       function applyJump() {
@@ -2501,7 +2564,7 @@ window.__ModuleLoader__.load({
             : null,
           El(
             'div',
-            { className: 'dsh-reader-main', ref: mainRef, onScroll: onScrollBody },
+            { className: 'dsh-reader-main', ref: mainRef, onScroll: onScrollBody, onWheel: onReaderWheel },
             book
               ? El(
                   'article',
@@ -2833,6 +2896,7 @@ window.__ModuleLoader__.load({
         decodeTextBytes,
         loadSettings,
         saveSettings,
+        shouldTurnPrevious,
       },
     };
   },

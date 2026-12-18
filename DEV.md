@@ -1,6 +1,6 @@
 # Reader 插件开发说明
 
-插件是**纯 JavaScript、零运行时依赖**的 DSH Client 插件（Host 半边为空 `apply()`），不需要构建。包名/模块 id 自 v2.0.0 起为 `@simon-sua/dsh-reader`（v1 开发包是 `@local/dsh-reader`）。
+插件是**纯 JavaScript、零运行时依赖**的 DSH Client 插件（Host 半边为空 `apply()`），不需要构建。包名/模块 id 自 v2.1.0 起为 `@simon-sua/dsh-reader`（v1 开发包是 `@local/dsh-reader`）。
 
 | 文件 | 作用 |
 | --- | --- |
@@ -15,7 +15,7 @@
 
 ## 运行环境
 
-- DSH **0.3.0-rc.3**（已用运行时 `Runtime.getVersion` 核验；`engines.dsh: ^0.3.0-rc.3`），换大版本先核验再改范围。
+- DSH **0.3.0-rc.4**（已用运行时 `Runtime.getVersion` 核验；`engines.dsh: ^0.3.0-rc.4`），换大版本先核验再改范围。
 - 注册点：`sidebar.panellist`（id=`reader`，order=20）+ `main`（key=`reader`）。
 - 插件无网络请求、无 npm 依赖；EPUB/DOCX 解析使用自实现的 ZIP+DEFLATE，不依赖 `DecompressionStream` 等浏览器压缩 API；PDF 用自带对象解码 + ToUnicode CMap。旧式中文编码回退使用 `TextDecoder('gb18030')`，现代浏览器与 Node 均支持。
 
@@ -24,7 +24,7 @@
 1. 把仓库根目录放在固定位置，如 `D:\dev\dsh-reader`。
 2. DSH → **Plugins → Add plugin → 选择本地目录**（指向含 `package.json` 的仓库根目录）。link 安装下改 `client.js` 刷新页面即可；`index.js`/清单/locale 改动后在 Plugins 页把 Reader 关→开触发重组合。
 3. 调试可用 `cordis_inspect` 查 Client → Slots 的 `sidebar.panellist` / `main` 是否 active，或看页面 Console。
-4. 要分发时运行 `npm run pack:plugin`，产物为 `dist/dsh-reader-2.0.0.tgz`，只含白名单里的运行时文件与 README/LICENSE/CHANGELOG。
+4. 要分发时运行 `npm run pack:plugin`，产物为 `dist/dsh-reader-2.1.0.tgz`，只含白名单里的运行时文件与 README/LICENSE/CHANGELOG。
 
 不要直接改 `node_modules` 里的 tgz 安装副本；tgz 安装是拷贝，link 安装才是链接。
 
@@ -50,12 +50,15 @@
 - `docxParts` / `legacyDocExtract`：DOCX 缩进/空行与旧 DOC 启发式。
 - `pdfParts` / `pdfContentText` / `parseCMap`：PDF 扫描对象、ObjStm、内容流、ToUnicode；`scanImageUrl` 为扫描位图生成显示用 Blob URL。
 - `TocList`：React.memo 窗口化目录，只挂载可视区附近条目。
-- `ReaderPanel`：全部 UI 状态；`apply(ctx)` 注册两个槽位。
+- `ReaderPanel`：全部 UI 状态；`apply(ctx)` 注册两个槽位。`onReaderWheel` + `shouldTurnPrevious(scrollTop, deltaY, chapterIdx)` 实现章首继续上滑回到上一章；`gotoChapter(index, { land: 'bottom' })` 的落点写入 `pendingScrollRef`，由恢复 effect 在新章节渲染完成后设置到底部。
+- `programmaticScrollRef` 与 `onScrollBody` / IntersectionObserver：程序设置滚动位置（恢复进度、回上一章、自动进入下一章）不记为向下用户手势，也不会触发自动续读反弹。`turnCooldownRef` 为边界翻页提供 450ms 防抖；到达上一章底部后，同一次触控板惯性里的剩余向上滚动继续自然消耗在该章内。
+- `__test.shouldTurnPrevious` 是纯函数，可离线验证；真实 DOM 滚动/触控板惯性仍依赖浏览器端体验测试。
 
 ## 性能约束（低配机器）
 
 - ZIP 条目惰性解压；PDF 页流惰性解码、扫描图一次只挂载一页；
 - 目录只渲染可视区附近条目；章节缓存最多 6 章；
+- 跨章回读只切换当前挂载的一章，不会把相邻章节同时铺进 DOM、也不会预渲染整本；新增的边界手势只读取上一章文本并维持原有缓存上限；
 - 背景图先缩放到 ≤2400px WebP 再存 Blob，不使用 `createImageBitmap` 的系统会退回 `<img>`；
 - 设置写入防抖 250ms、进度记录防抖 600ms；背景动画在页面隐藏时暂停、系统减少动态效果时不播放。
 

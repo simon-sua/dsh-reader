@@ -1,4 +1,4 @@
-// Deterministic offline regressions for v2.0.0:
+// Deterministic offline regressions for v2.1.0:
 //   - modern + legacy text decoding (UTF-8 BOM, UTF-16, GBK via GB18030)
 //   - README / plain-text splitting after decoding
 //   - settings validation, including valid zero values for background crop & dimming
@@ -122,4 +122,15 @@ t.saveSettings({ ...s, bgImage: { ...s.bgImage, x: 0, dim: 0 } });
 assert.ok(storage.get(KEY).includes('"x":0'));
 assert.equal(JSON.parse(storage.get(KEY)).bgImage.dim, 0);
 console.log('OK  settings: invalid values clamped/fallback; x=0, y=0, dim=0 preserved across reload');
+
+// ----- cross-chapter reading ----------------------------------------------
+assert.equal(t.shouldTurnPrevious(0, -1, 2), true, 'pulling upward at the top of chapter 3 flips to chapter 2');
+assert.equal(t.shouldTurnPrevious(0, 40, 2), false, 'scrolling back down inside a chapter must not page-turn');
+assert.equal(t.shouldTurnPrevious(12, -120, 2), false, 'mid-chapter upward scrolling is ordinary scrolling');
+assert.equal(t.shouldTurnPrevious(0, -1, 0), false, 'there is no previous chapter before the first chapter');
+const clientSource = fs.readFileSync(path.join(__dirname, '..', 'client.js'), 'utf8');
+assert.ok(clientSource.includes('onWheel: onReaderWheel'), 'the reader pane must bind the wheel boundary handler');
+assert.ok(clientSource.includes("land: 'bottom'"), 'upward hand-off must restore the previous chapter at its bottom');
+assert.ok(clientSource.includes('programmaticScrollRef.current'), 'programmatic landings must be excluded from auto-next');
+console.log('OK  chapter boundaries: upward hand-off rule, no previous at first chapter, auto-next guard present');
 console.log('All Reader plugin offline regressions passed.');

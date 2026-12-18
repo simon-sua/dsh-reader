@@ -9,7 +9,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  READER_VERSION: '2.0.0'
+  READER_VERSION: '2.1.0'
 
 jobs:
   plugin:
@@ -48,10 +48,12 @@ jobs:
       - name: CLI smoke checks
         shell: pwsh
         run: |
-          ./desktop/target/release/dsh-reader.exe --version
-          ./desktop/target/release/dsh-reader.exe --check desktop/tests/fixtures/sample.epub dist/windows-epub.txt
+          # A release build is a GUI-subsystem executable on Windows, so wait for it explicitly.
+          $epub = Start-Process -FilePath "./desktop/target/release/dsh-reader.exe" -ArgumentList @("--check", "desktop/tests/fixtures/sample.epub", "dist/windows-epub.txt") -Wait -PassThru
+          if ($epub.ExitCode -ne 0) { throw "EPUB smoke check exited with $($epub.ExitCode)" }
           if (-not (Select-String -Path dist/windows-epub.txt -Pattern 'chapters=2')) { throw 'EPUB smoke check failed' }
-          ./desktop/target/release/dsh-reader.exe --flat desktop/tests/fixtures/sample.txt dist/windows-txt.txt
+          $txt = Start-Process -FilePath "./desktop/target/release/dsh-reader.exe" -ArgumentList @("--flat", "desktop/tests/fixtures/sample.txt", "dist/windows-txt.txt") -Wait -PassThru
+          if ($txt.ExitCode -ne 0) { throw "TXT smoke check exited with $($txt.ExitCode)" }
           if (-not (Select-String -Path dist/windows-txt.txt -Pattern 'chapters=2')) { throw 'TXT smoke check failed' }
           Remove-Item dist/windows-epub.txt,dist/windows-txt.txt
       - uses: actions/upload-artifact@v4

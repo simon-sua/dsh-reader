@@ -31,6 +31,8 @@ jobs:
         run: npm test
       - name: Desktop unit tests (Rust)
         run: cargo test --release --locked --manifest-path desktop/Cargo.toml
+      - name: Build desktop binary for smoke checks
+        run: cargo build --release --locked --manifest-path desktop/Cargo.toml
       - name: Desktop CLI smoke check (Unix)
         if: runner.os != 'Windows'
         run: |

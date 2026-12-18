@@ -21,8 +21,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const READER_FAMILY: &str = "reader";
-const MAX_CHAPTER_CACHE: usize = 6;
-const AUTO_NEXT_COOLDOWN: Duration = Duration::from_millis(1200);
+const MAX_CHAPTER_CACHE: usize = 4;
+/// Continuous scrolling keeps only a sliding window of laid-out chapters.
+/// Usually that is previous + current + next; very short chapters may pull in
+/// more until the viewport and a look-ahead buffer are covered.
+const MAX_WINDOW_CHAPTERS: usize = 12;
+const SCROLL_LOOKAHEAD: f32 = 320.0;
 
 // ---------------------------------------------------------------------------
 // Palette
@@ -352,6 +356,40 @@ fn fade(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
+/// Map a global scroll offset inside the rendered window to the canonical
+/// `(slot position, offset inside that chapter)`. The first chapter whose span
+/// contains the viewport's top edge is current; at an exact boundary this is
+/// the following chapter, which is what lets the sliding window rebase without
+/// moving a single pixel.
+fn locate_offset(heights: &[f32], offset: f32) -> Option<(usize, f32)> {
+    let last = heights.len().saturating_sub(1);
+    let mut accumulated = 0.0f32;
+    for (pos, raw) in heights.iter().enumerate() {
+        let height = raw.max(1.0);
+        if offset < accumulated + height - 0.01 || pos == last {
+            return Some((pos, (offset - accumulated).clamp(0.0, height)));
+        }
+        accumulated += height;
+    }
+    None
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LayoutKey {
+    width_bits: u32,
+    font_size_bits: u32,
+    font_generation: u64,
+}
+
+#[derive(Clone)]
+struct WindowSlot {
+    index: usize,
+    chapter: Arc<CachedChapter>,
+    /// Predicted layout height in logical pixels. The renderer allocates the
+    /// same amount, which makes window rebasing exact and jump-free.
+    height: f32,
+}
+
 // ---------------------------------------------------------------------------
 // App
 // ---------------------------------------------------------------------------
@@ -360,14 +398,16 @@ pub struct ReaderApp {
     store: StateStore,
     settings: Settings,
     catalog: FontCatalog,
+    font_generation: u64,
     book: Option<LoadedBook>,
     current: Option<Arc<CachedChapter>>,
+    window: Vec<WindowSlot>,
+    window_layout: Option<LayoutKey>,
+    viewport_height: f32,
     cur: usize,
+    /// Canonical reading position: vertical offset inside the current chapter.
+    /// This is what gets persisted; the window can slide without changing it.
     scroll_offset: f32,
-    last_scroll: f32,
-    pending_scroll: Option<f32>,
-    auto_guard_until: Instant,
-    last_auto: Option<Instant>,
     focus_mode: bool,
     jump_text: String,
     toc_filter: String,
@@ -463,14 +503,14 @@ impl ReaderApp {
             store,
             settings,
             catalog,
+            font_generation: 0,
             book: None,
             current: None,
+            window: Vec::new(),
+            window_layout: None,
+            viewport_height: 640.0,
             cur: 0,
             scroll_offset: 0.0,
-            last_scroll: 0.0,
-            pending_scroll: None,
-            auto_guard_until: Instant::now(),
-            last_auto: None,
             focus_mode: false,
             jump_text: String::new(),
             toc_filter: String::new(),
@@ -541,7 +581,8 @@ impl ReaderApp {
         }
     }
 
-    fn apply_loaded_font(&self, ctx: &egui::Context, loaded: LoadedFont) {
+    fn apply_loaded_font(&mut self, ctx: &egui::Context, loaded: LoadedFont) {
+        self.font_generation = self.font_generation.wrapping_add(1);
         let mut fonts = FontDefinitions::default();
         fonts.font_data.insert(
             "reader_body".to_owned(),
@@ -626,12 +667,10 @@ impl ReaderApp {
         let cache_key = key.clone();
         self.book = Some(loaded);
         self.current = Some(chapter);
+        self.window.clear();
+        self.window_layout = None;
         self.cur = start;
         self.scroll_offset = scroll;
-        self.last_scroll = scroll;
-        self.pending_scroll = Some(scroll);
-        self.auto_guard_until = Instant::now() + Duration::from_millis(400);
-        self.last_auto = None;
         self.toc_filter.clear();
         self.toc_indices = (0..total).collect();
         self.toc_scroll_to = Some(start);
@@ -665,10 +704,9 @@ impl ReaderApp {
             Ok(chapter) => {
                 self.cur = idx;
                 self.current = Some(chapter);
+                self.window.clear();
+                self.window_layout = None;
                 self.scroll_offset = 0.0;
-                self.last_scroll = 0.0;
-                self.pending_scroll = Some(0.0);
-                self.auto_guard_until = Instant::now() + Duration::from_millis(400);
                 self.toc_scroll_to = Some(idx);
                 self.error = None;
                 self.record_progress();
@@ -709,7 +747,6 @@ impl ReaderApp {
         let next = (self.settings.font_size + delta).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
         if (next - self.settings.font_size).abs() > f32::EPSILON {
             self.settings.font_size = next;
-            self.auto_guard_until = Instant::now() + Duration::from_millis(250);
             self.mark_dirty();
         }
     }
@@ -847,7 +884,6 @@ impl ReaderApp {
             self.adjust_font(-2.0);
         } else if zoom_reset && (self.settings.font_size - DEFAULT_FONT_SIZE).abs() > f32::EPSILON {
             self.settings.font_size = DEFAULT_FONT_SIZE;
-            self.auto_guard_until = Instant::now() + Duration::from_millis(250);
             self.mark_dirty();
             self.set_notice("字号已恢复默认");
         }
@@ -1147,6 +1183,122 @@ impl ReaderApp {
         ui.add_space(8.0);
     }
 
+    /// Lazily build the sliding render window around the canonical reading
+    /// position. Only the previous chapter (for seamless upward scrolling),
+    /// the current chapter, and as many following chapters as needed to cover
+    /// the viewport plus a look-ahead buffer are held as laid-out blocks.
+    /// Heights come from the same text layouts the renderer uses, so sliding
+    /// the window never changes what the reader sees.
+    fn ensure_window(&mut self, ctx: &egui::Context, width: f32, font_size: f32) {
+        let Some(book) = self.book.as_ref() else {
+            self.window.clear();
+            self.window_layout = None;
+            return;
+        };
+        let total = book.titles.len();
+        if total == 0 || self.current.is_none() {
+            self.window.clear();
+            self.window_layout = None;
+            return;
+        }
+        let key = LayoutKey {
+            width_bits: width.to_bits(),
+            font_size_bits: font_size.to_bits(),
+            font_generation: self.font_generation,
+        };
+        let mut preserve_fraction: Option<f32> = None;
+        if self.window_layout != Some(key) {
+            // Width, zoom or font changed: keep the same relative place inside
+            // the current chapter, then rebuild its height for the new layout.
+            if let Some(old) = self.window.iter().find(|slot| slot.index == self.cur) {
+                if old.height.is_finite() && old.height > 0.0 {
+                    preserve_fraction = Some((self.scroll_offset / old.height).clamp(0.0, 1.0));
+                }
+            }
+            self.window.clear();
+            self.window_layout = Some(key);
+        }
+        let cur = self.cur.min(total - 1);
+        let start = cur.saturating_sub(1);
+        let viewport = self.viewport_height.max(1.0);
+        let mut slots: Vec<WindowSlot> = Vec::new();
+        let mut total_height = 0.0f32;
+        let mut idx = start;
+        let mut failure: Option<String> = None;
+        loop {
+            let existing = self.window.iter().find(|slot| slot.index == idx).cloned();
+            let slot = if let Some(slot) = existing {
+                slot
+            } else {
+                let loaded = self.book.as_mut().map(|book| book.chapter(idx));
+                let chapter = match loaded {
+                    Some(Ok(chapter)) => chapter,
+                    Some(Err(e)) => {
+                        failure = Some(e);
+                        break;
+                    }
+                    None => break,
+                };
+                let is_last = idx + 1 >= total;
+                let height = measure_chapter_height(ctx, &chapter, width, font_size, is_last).max(1.0);
+                WindowSlot { index: idx, chapter, height }
+            };
+            total_height += slot.height;
+            slots.push(slot);
+            if idx + 1 >= total {
+                break;
+            }
+            // Keep at least one chapter below the current one so downward
+            // scrolling is continuous; short chapters pull in more look-ahead.
+            if idx >= cur + 1 && total_height >= viewport + SCROLL_LOOKAHEAD {
+                break;
+            }
+            if slots.len() >= MAX_WINDOW_CHAPTERS {
+                break;
+            }
+            idx += 1;
+        }
+        if let Some(error) = failure {
+            self.error = Some(format!("读取章节失败：{error}"));
+        }
+        if let Some(cur_slot) = slots.iter().find(|slot| slot.index == cur) {
+            let cur_height = cur_slot.height;
+            if let Some(fraction) = preserve_fraction {
+                self.scroll_offset = (fraction * cur_height).clamp(0.0, cur_height);
+            }
+            self.scroll_offset = self.scroll_offset.clamp(0.0, (cur_height - 0.5).max(0.0));
+            self.window = slots;
+            #[cfg(debug_assertions)]
+            if std::env::var_os("DSH_READER_DEBUG_LAYOUT").is_some() {
+                let spans: Vec<String> = self
+                    .window
+                    .iter()
+                    .map(|slot| format!("ch{}={:.1}px", slot.index + 1, slot.height))
+                    .collect();
+                eprintln!(
+                    "Reader window: cur={} offset={:.1} column={:.1} viewport={:.1} [{}]",
+                    cur + 1,
+                    self.scroll_offset,
+                    width,
+                    self.viewport_height,
+                    spans.join(", ")
+                );
+            }
+        } else {
+            // A corrupt previous chapter must not make the readable current one
+            // disappear: fall back to a window that starts at the current chapter.
+            let loaded = self.book.as_mut().map(|book| book.chapter(cur));
+            if let Some(Ok(chapter)) = loaded {
+                let is_last = cur + 1 >= total;
+                let height = measure_chapter_height(ctx, &chapter, width, font_size, is_last).max(1.0);
+                self.scroll_offset = self.scroll_offset.clamp(0.0, (height - 0.5).max(0.0));
+                self.window = vec![WindowSlot { index: cur, chapter, height }];
+            } else {
+                self.window = slots;
+            }
+        }
+    }
+
     fn central(&mut self, ctx: &egui::Context, theme: Theme) {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme.bg).inner_margin(Margin::symmetric(16, 0)))
@@ -1156,58 +1308,73 @@ impl ReaderApp {
                     self.empty_state(ui, theme);
                     return;
                 }
-                let current = self.current.as_ref().unwrap().clone();
                 let font_size = self.settings.font_size;
-                let auto_next = self.settings.auto_next;
-                let total = self.book.as_ref().map(|b| b.titles.len()).unwrap_or(0);
-                let next_title = if self.cur + 1 < total {
-                    self.book.as_ref().and_then(|b| b.titles.get(self.cur + 1).cloned())
-                } else {
-                    None
-                };
-                let programmatic = self.pending_scroll.is_some();
-                let pending = self.pending_scroll.take();
-                let mut area = ScrollArea::vertical().id_salt("reading_pane").auto_shrink([false, false]);
-                if let Some(offset) = pending {
-                    area = area.vertical_scroll_offset(offset.max(0.0));
+                // Reserve a small gutter for the scroll bar; the column itself
+                // never grows wider than a comfortable reading measure.
+                let column = ((ui.available_width() - 14.0) - 24.0).clamp(240.0, 780.0);
+                let egui_ctx = ui.ctx().clone();
+                self.ensure_window(&egui_ctx, column, font_size);
+                let total = self.book.as_ref().map(|book| book.titles.len()).unwrap_or(0);
+                let prefix: f32 = self
+                    .window
+                    .iter()
+                    .take_while(|slot| slot.index < self.cur)
+                    .map(|slot| slot.height)
+                    .sum();
+                let target_offset = (prefix + self.scroll_offset).max(0.0);
+                let out = ScrollArea::vertical()
+                    .id_salt("reading_pane")
+                    .auto_shrink([false, false])
+                    .vertical_scroll_offset(target_offset)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let mut actual_heights = Vec::with_capacity(self.window.len());
+                        for slot in &self.window {
+                            let is_last = slot.index + 1 >= total;
+                            actual_heights.push(render_chapter_block(
+                                ui, &slot.chapter, theme, font_size, column, is_last,
+                            ));
+                        }
+                        actual_heights
+                    });
+                let new_offset = out.state.offset.y.max(0.0);
+                self.viewport_height = out.inner_rect.height().max(1.0);
+                let actual_heights = out.inner;
+                #[cfg(debug_assertions)]
+                if std::env::var_os("DSH_READER_DEBUG_LAYOUT").is_some() {
+                    let sum_heights: f32 = self.window.iter().map(|slot| slot.height).sum();
+                    eprintln!(
+                        "Reader scroll: target={:.2} -> offset={:.2} content={:.2} viewport={:.2} sum_heights={:.2}",
+                        target_offset, new_offset, out.content_size.y, out.inner_rect.height(), sum_heights
+                    );
                 }
-                let out = area.show(ui, |ui| {
-                    render_chapter_ui(ui, &current, theme, font_size, next_title.as_deref(), auto_next)
-                });
-                let new_offset = out.state.offset.y;
-                let viewport_h = out.inner_rect.height();
-                let content_h = out.content_size.y;
-                let overflow = content_h > viewport_h + 48.0;
-                let at_bottom = new_offset + viewport_h >= content_h - 28.0;
-                let scrolling_down = new_offset > self.last_scroll + 0.5;
-                let cooldown_ok = self.last_auto.map(|t| t.elapsed() >= AUTO_NEXT_COOLDOWN).unwrap_or(true);
-                let guard_ok = Instant::now() >= self.auto_guard_until;
-                let should_auto = auto_next
-                    && !programmatic
-                    && overflow
-                    && at_bottom
-                    && scrolling_down
-                    && cooldown_ok
-                    && guard_ok
-                    && self.cur + 1 < total;
-                self.scroll_offset = new_offset;
-                self.last_scroll = new_offset;
-                let actions = out.inner;
-                if actions.next || should_auto {
-                    if should_auto && !actions.next {
-                        self.last_auto = Some(Instant::now());
-                    }
-                    let next_idx = self.cur + 1;
-                    if next_idx < total {
-                        self.goto_chapter(next_idx);
-                        if should_auto && !actions.next {
-                            self.set_notice("已自动进入下一章 · 可在章末关闭自动续读");
+                for (pos, slot) in self.window.iter_mut().enumerate() {
+                    if let Some(actual) = actual_heights.get(pos) {
+                        if actual.is_finite() && *actual > 0.0 {
+                            #[cfg(debug_assertions)]
+                            if (*actual - slot.height).abs() > 0.5 {
+                                eprintln!(
+                                    "Reader layout drift: chapter {} predicted {:.2} actual {:.2}",
+                                    slot.index, slot.height, actual
+                                );
+                            }
+                            slot.height = *actual;
                         }
                     }
-                } else if actions.toggle_auto {
-                    self.settings.auto_next = !self.settings.auto_next;
-                    self.mark_dirty();
-                    self.set_notice(if self.settings.auto_next { "自动续读已开启" } else { "自动续读已关闭" });
+                }
+                let heights: Vec<f32> = self.window.iter().map(|slot| slot.height).collect();
+                if let Some((pos, offset_in_chapter)) = locate_offset(&heights, new_offset) {
+                    let slot = &self.window[pos];
+                    let index = slot.index;
+                    let chapter = slot.chapter.clone();
+                    let crossed = index != self.cur;
+                    self.cur = index;
+                    self.scroll_offset = offset_in_chapter;
+                    self.current = Some(chapter);
+                    if crossed {
+                        self.toc_scroll_to = Some(index);
+                        self.mark_dirty();
+                    }
                 }
             });
     }
@@ -1455,7 +1622,6 @@ impl ReaderApp {
                 Some(font) => {
                     self.settings.font_family = name.clone();
                     self.apply_loaded_font(ctx, font);
-                    self.auto_guard_until = Instant::now() + Duration::from_millis(300);
                     self.mark_dirty();
                     self.set_notice(format!("正文字体已切换为 {}", abbrev(&name, 20)));
                 }
@@ -1682,13 +1848,51 @@ fn theme_swatch(ui: &mut egui::Ui, theme: Theme, selected: bool, ring: Color32) 
     resp
 }
 
-struct RenderActions {
-    next: bool,
-    toggle_auto: bool,
+// ---------------------------------------------------------------------------
+// Continuous text layout
+// ---------------------------------------------------------------------------
+//
+// A chapter is one deterministic block: zero item spacing, explicit gaps, and
+// wrapped galleys whose heights are known before the window slides. The same
+// spacing functions drive measurement and rendering.
+
+fn chapter_top_pad(font_size: f32) -> f32 {
+    (font_size * 1.25).max(24.0)
 }
 
-fn styled_job(text: &str, font_id: FontId, color: Color32, line_height: f32) -> egui::text::LayoutJob {
+fn heading_gap(font_size: f32) -> f32 {
+    (font_size * 0.92).max(12.0)
+}
+
+fn paragraph_gap(font_size: f32) -> f32 {
+    (font_size * 0.62).max(6.0)
+}
+
+/// Whitespace after a non-final chapter before the next chapter's top pad.
+fn chapter_tail_gap(font_size: f32) -> f32 {
+    (font_size * 3.1).max(52.0)
+}
+
+fn ending_gap(font_size: f32) -> f32 {
+    (font_size * 2.1).max(32.0)
+}
+
+fn ending_tail_pad(font_size: f32) -> f32 {
+    // Generous breathing room after "全书完" lets the final chapter's heading
+    // and closing lines rise naturally toward the top of typical windows, so
+    // the last chapter can stay the canonical current chapter at book's end.
+    (font_size * 28.0).max(560.0)
+}
+
+fn styled_job(
+    text: &str,
+    font_id: FontId,
+    color: Color32,
+    line_height: f32,
+    width: f32,
+) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = width;
     job.append(
         text,
         0.0,
@@ -1702,78 +1906,204 @@ fn styled_job(text: &str, font_id: FontId, color: Color32, line_height: f32) -> 
     job
 }
 
-fn render_chapter_ui(
+fn body_font(font_size: f32) -> FontId {
+    FontId::new(font_size, ReaderApp::body_family())
+}
+
+fn heading_font(font_size: f32) -> FontId {
+    FontId::new((font_size * 1.38).max(font_size + 4.0), ReaderApp::body_family())
+}
+
+fn ending_font(font_size: f32) -> FontId {
+    FontId::new((font_size * 0.8).max(12.5), ReaderApp::body_family())
+}
+
+fn headline(text: &str) -> &str {
+    text.trim()
+}
+
+/// Lay out one wrapped run exactly as the renderer will and return its height.
+fn run_height(
+    ctx: &egui::Context,
+    text: &str,
+    font_id: FontId,
+    line_height: f32,
+    width: f32,
+) -> f32 {
+    let job = styled_job(text, font_id, Color32::from_gray(96), line_height, width);
+    ctx.fonts(|fonts| fonts.layout_job(job).size().y)
+}
+
+/// Total block height for `chapter` at a given column width and font size.
+fn measure_chapter_height(
+    ctx: &egui::Context,
+    chapter: &CachedChapter,
+    width: f32,
+    font_size: f32,
+    is_last: bool,
+) -> f32 {
+    let mut height = chapter_top_pad(font_size);
+    let heading = headline(&chapter.heading);
+    if !heading.is_empty() {
+        let font = heading_font(font_size);
+        let line_height = (font_size * 1.38).max(font_size + 4.0) * 1.5;
+        height += run_height(ctx, heading, font, line_height, width);
+        height += heading_gap(font_size);
+    }
+    let font = body_font(font_size);
+    let line_height = font_size * 1.86;
+    if chapter.paragraphs.is_empty() {
+        height += run_height(ctx, "（本章没有可提取的文字内容）", font, line_height, width);
+    } else {
+        for (index, paragraph) in chapter.paragraphs.iter().enumerate() {
+            height += run_height(ctx, paragraph, font.clone(), line_height, width);
+            if index + 1 < chapter.paragraphs.len() {
+                height += paragraph_gap(font_size);
+            }
+        }
+    }
+    if is_last {
+        height += ending_gap(font_size);
+        let font = ending_font(font_size);
+        let line_height = (font_size * 0.8).max(12.5) * 1.6;
+        height += run_height(ctx, "— 全书完 —", font, line_height, width);
+        height += ending_tail_pad(font_size);
+    } else {
+        height += chapter_tail_gap(font_size);
+    }
+    height.max(font_size * 4.0)
+}
+
+/// Render one chapter block and return its actual allocated height. The caller
+/// stacks blocks with zero spacing, so actual heights feed the next window
+/// rebase and keep the scroll position pixel-stable across chapter boundaries.
+fn render_chapter_block(
     ui: &mut egui::Ui,
     chapter: &CachedChapter,
     theme: Theme,
     font_size: f32,
-    next_title: Option<&str>,
-    auto_next: bool,
-) -> RenderActions {
-    let mut actions = RenderActions { next: false, toggle_auto: false };
-    let family = ReaderApp::body_family();
-    let body_font = FontId::new(font_size, family.clone());
-    let heading_font = FontId::new((font_size * 1.38).max(font_size + 4.0), family.clone());
-    let line_height = font_size * 1.86;
-    ui.add_space((font_size * 1.35).max(24.0));
-    let available = ui.available_width();
-    let column = (available - 24.0).clamp(240.0, 780.0);
-    let left = ((available - column) * 0.5).max(8.0);
-    ui.horizontal(|ui| {
+    width: f32,
+    is_last: bool,
+) -> f32 {
+    let response = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
+        let available = ui.available_width();
+        let left = ((available - width) * 0.5).max(0.0);
         ui.add_space(left);
         ui.vertical(|ui| {
-            ui.set_width(column);
-            ui.set_max_width(column);
-            if !chapter.heading.trim().is_empty() {
-                let heading_job = styled_job(
-                    chapter.heading.trim(),
-                    heading_font.clone(),
-                    theme.heading,
-                    (font_size * 1.38) * 1.5,
-                );
-                ui.add(egui::Label::new(heading_job).wrap().selectable(true));
-                ui.add_space((font_size * 0.95).max(12.0));
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.set_width(width);
+            ui.set_max_width(width);
+            ui.add_space(chapter_top_pad(font_size));
+
+            let heading = headline(&chapter.heading);
+            if !heading.is_empty() {
+                let font = heading_font(font_size);
+                let line_height = (font_size * 1.38).max(font_size + 4.0) * 1.5;
+                let job = styled_job(heading, font, theme.heading, line_height, width);
+                ui.add(egui::Label::new(job).wrap().selectable(true));
+                ui.add_space(heading_gap(font_size));
             }
+
+            let font = body_font(font_size);
+            let line_height = font_size * 1.86;
             if chapter.paragraphs.is_empty() {
-                let empty = styled_job("（本章没有可提取的文字内容）", body_font.clone(), theme.muted, line_height);
-                ui.add(egui::Label::new(empty).wrap().selectable(true));
+                let job = styled_job("（本章没有可提取的文字内容）", font, theme.muted, line_height, width);
+                ui.add(egui::Label::new(job).wrap().selectable(true));
             } else {
-                for (idx, para) in chapter.paragraphs.iter().enumerate() {
-                    let job = styled_job(para, body_font.clone(), theme.fg, line_height);
+                for (index, paragraph) in chapter.paragraphs.iter().enumerate() {
+                    let job = styled_job(paragraph, font.clone(), theme.fg, line_height, width);
                     ui.add(egui::Label::new(job).wrap().selectable(true));
-                    if idx + 1 < chapter.paragraphs.len() {
-                        ui.add_space((font_size * 0.62).max(6.0));
+                    if index + 1 < chapter.paragraphs.len() {
+                        ui.add_space(paragraph_gap(font_size));
                     }
                 }
             }
-            ui.add_space((font_size * 2.4).max(34.0));
-            if let Some(next) = next_title {
-                let small = FontId::new((font_size * 0.74).max(12.0), family.clone());
+
+            if is_last {
+                ui.add_space(ending_gap(font_size));
+                let font = ending_font(font_size);
+                let line_height = (font_size * 0.8).max(12.5) * 1.6;
+                let job = styled_job("— 全书完 —", font, theme.muted, line_height, width);
                 ui.vertical_centered(|ui| {
-                    let line_width = (column * 0.32).min(220.0);
-                    let (line, _) = ui.allocate_exact_size(egui::vec2(line_width, 1.0), Sense::hover());
-                    ui.painter().rect_filled(line, 0.0, fade(theme.border, 170));
-                    ui.add_space(10.0);
-                    ui.label(RichText::new(format!("下一章 · {}", abbrev(next, 34))).font(small.clone()).color(theme.muted));
-                    ui.add_space(2.0);
-                    let btn_text = RichText::new("继续阅读下一章  ↓").font(FontId::new((font_size * 0.82).max(13.0), family.clone())).color(theme.accent);
-                    if ui.add(egui::Button::new(btn_text).frame(false)).on_hover_text("点击进入下一章").clicked() {
-                        actions.next = true;
-                    }
-                    let auto_label = if auto_next { "自动续读：开（点此关闭）" } else { "自动续读：关（点此开启）" };
-                    let auto_btn = RichText::new(auto_label).font(FontId::new((font_size * 0.62).max(11.0), family.clone())).color(theme.muted);
-                    if ui.add(egui::Button::new(auto_btn).frame(false)).clicked() {
-                        actions.toggle_auto = true;
-                    }
+                    ui.add(egui::Label::new(job).wrap().selectable(true));
                 });
+                ui.add_space(ending_tail_pad(font_size));
             } else {
-                ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("— 全书完 —").font(FontId::new((font_size * 0.8).max(12.5), family.clone())).color(theme.muted));
-                });
+                ui.add_space(chapter_tail_gap(font_size));
             }
-            ui.add_space((font_size * 4.5).max(56.0));
         });
     });
-    actions
+    response.response.rect.height().max(1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offset_inside_first_chapter_stays_in_first_chapter() {
+        let heights = [726.4, 603.0, 644.0];
+        let (pos, local) = locate_offset(&heights, 0.0).unwrap();
+        assert_eq!(pos, 0);
+        assert!(local.abs() < 1e-6);
+        let (pos, local) = locate_offset(&heights, 500.25).unwrap();
+        assert_eq!(pos, 0);
+        assert!((local - 500.25).abs() < 1e-4);
+    }
+
+    #[test]
+    fn exact_chapter_boundary_belongs_to_following_chapter() {
+        let heights = [726.4f32, 603.0, 644.0];
+        let boundary = heights[0];
+        let (pos, local) = locate_offset(&heights, boundary).unwrap();
+        assert_eq!(pos, 1, "the first pixel row of chapter 2 is the new canonical chapter");
+        assert!(local.abs() < 1e-4);
+        let (pos, local) = locate_offset(&heights, boundary - 0.25).unwrap();
+        assert_eq!(pos, 0, "a quarter pixel above the seam still belongs to chapter 1");
+        assert!((local - (boundary - 0.25)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn rebase_preserves_visual_offset_when_previous_chapter_is_added() {
+        // Viewport top was 80px into B in window [B, C]. The next frame renders
+        // [A, B, C]; adding A above B shifts the global offset by A's height.
+        let window_bc = [603.0f32, 644.0];
+        let (pos, local) = locate_offset(&window_bc, 80.0).unwrap();
+        assert_eq!(pos, 0);
+        assert!((local - 80.0).abs() < 1e-4);
+        let window_abc = [726.4f32, 603.0, 644.0];
+        let (pos, local_after) = locate_offset(&window_abc, 726.4 + local).unwrap();
+        assert_eq!(pos, 1);
+        assert!((local_after - local).abs() < 0.01, "same chapter, same pixel inside it");
+    }
+
+    #[test]
+    fn rebase_preserves_visual_offset_when_previous_chapter_is_dropped() {
+        // Viewport top is inside D in [B, C, D] (120px below D's heading).
+        // The canonical chapter advanced to D, so recentring to [C, D, E]
+        // drops B above the viewport. The pixel offset inside D must not change.
+        let window_bcd = [603.0f32, 644.0, 500.0];
+        let global = 603.0 + 644.0 + 120.0;
+        let (pos, local) = locate_offset(&window_bcd, global).unwrap();
+        assert_eq!(pos, 2);
+        assert!((local - 120.0).abs() < 1e-4);
+        let window_cde = [644.0f32, 500.0, 720.0];
+        let (pos, local_after) = locate_offset(&window_cde, 644.0 + local).unwrap();
+        assert_eq!(pos, 1);
+        assert!((local_after - local).abs() < 0.01);
+    }
+
+    #[test]
+    fn short_chapter_windows_can_span_several_blocks() {
+        let heights = vec![90.0f32; 9];
+        let (pos, local) = locate_offset(&heights, 8.0 * 90.0 + 12.0).unwrap();
+        assert_eq!(pos, 8);
+        assert!((local - 12.0).abs() < 1e-4);
+        // Scrolling past content is clamped to the last chapter's end.
+        let (pos, local) = locate_offset(&heights, 10_000.0).unwrap();
+        assert_eq!(pos, 8);
+        assert!((local - 90.0).abs() < 1e-4);
+        assert_eq!(locate_offset(&[], 0.0), None);
+    }
 }

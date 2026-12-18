@@ -1,8 +1,8 @@
 # Builds the portable Windows x64 zip for Reader desktop.
-# Usage: pwsh scripts/package-windows.ps1 -Binary target/release/dsh-reader.exe -Version 2.0.0
+# Usage: pwsh scripts/package-windows.ps1 -Binary target/release/dsh-reader.exe -Version 2.1.0
 param(
     [Parameter(Mandatory = $true)][string]$Binary,
-    [string]$Version = "2.0.0",
+    [string]$Version = "2.1.0",
     [string]$OutDir = "dist"
 )
 $ErrorActionPreference = "Stop"

@@ -4,7 +4,7 @@
 # Usage: bash scripts/package-macos.sh /path/to/dsh-reader-universal
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-2.0.0}"
+VERSION="${VERSION:-2.1.0}"
 OUT="${OUT_DIR:-$ROOT/dist}"
 BIN="${1:-}"
 if [[ -z "$BIN" || ! -f "$BIN" ]]; then echo "Usage: package-macos.sh <universal-binary>" >&2; exit 1; fi

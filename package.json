@@ -1,6 +1,6 @@
 {
   "name": "@simon-sua/dsh-reader",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Reader: an offline DSH reading panel for EPUB, TXT, Markdown, Word and PDF — with themes, wallpapers, local fonts, focus mode and per-book progress. The same repository ships a cross-platform desktop reader for Windows, macOS and Linux.",
   "license": "MIT",
   "author": "simon-sua",
@@ -27,7 +27,7 @@
     "registry": "https://registry.npmjs.org/"
   },
   "engines": {
-    "dsh": "^0.3.0-rc.3"
+    "dsh": "^0.3.0-rc.4"
   },
   "exports": {
     ".": "./index.js",

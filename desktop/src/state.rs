@@ -32,6 +32,8 @@ pub struct Settings {
     /// [`BUILTIN_FONT_LABEL`] or a locally installed font family.
     pub font_family: String,
     pub toc_open: bool,
+    /// Kept for reading state files written by v2.0.x. The v2.1 continuous
+    /// reader always flows into the following chapter, so this flag is inert.
     pub auto_next: bool,
 }
 
