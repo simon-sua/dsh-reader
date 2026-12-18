@@ -8,6 +8,30 @@ window.__ModuleLoader__.load({
     const decoder = new TextDecoder('utf-8');
     const SETTINGS_KEY = 'dsh-reader-settings-v1';
     const TURN_COOLDOWN_MS = 450;
+    const QUICKLOOK_TAB_ID = '@simon-sua/dsh-reader/quicklook';
+    const QUICKLOOK_TAB_KIND = 'dsh-reader-quicklook';
+    const QUICKLOOK_TRIGGER_ID = 'reader-quicklook';
+    const QUICKLOOK_TRIGGER_ORDER = 5;
+    const QUICKLOOK_GUIDE_ENTRY_ID = 'reader-quicklook';
+    const QUICKLOOK_GUIDE_ORDER = 60;
+
+    /**
+     * Toggle the Quick Look panel in the right Sidebar. The control lives in the
+     * session header of every conversation. Opening reveals the docked,
+     * non-kept-mounted page (only the active session holds it in memory);
+     * clicking again while it is the expanded active tab closes just that tab.
+     */
+    function toggleQuickLook(sidebarRight) {
+      if (!sidebarRight || typeof sidebarRight.openTab !== 'function') return false;
+      const active = typeof sidebarRight.active === 'function' ? sidebarRight.active() : undefined;
+      const expanded = typeof sidebarRight.isExpanded === 'function' ? sidebarRight.isExpanded() : false;
+      if (active && active.kind === QUICKLOOK_TAB_KIND && expanded && typeof sidebarRight.close === 'function') {
+        sidebarRight.close(active.id);
+        return false;
+      }
+      sidebarRight.openTab(QUICKLOOK_TAB_KIND);
+      return true;
+    }
 
     /**
      * Boundary page-turn rule for continuous reading: pulling upward with the
@@ -1784,6 +1808,25 @@ window.__ModuleLoader__.load({
       .dsh-reader-recentkind { font-size: 10px; opacity: 0.6; text-transform: uppercase; }
       .dsh-reader-recentdel { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 13px; opacity: 0.45; padding: 0 4px; }
       .dsh-reader-recentdel:hover { opacity: 1; color: #b91c1c; }
+      /* 速览：停在会话右侧栏的紧凑阅读面板，不抢占聊天主区域 */
+      .dsh-reader-btn--compact { padding: 2px 6px; line-height: 18px; font-size: 11.5px; border-radius: 6px; }
+      .dsh-reader-swatch--cycle { flex: none; }
+      .dsh-reader-root--quicklook .dsh-reader-bar--quicklook { gap: 5px; padding: 6px 8px; }
+      .dsh-reader-root--quicklook .dsh-reader-article { max-width: 720px; padding: 22px 22px 68px; }
+      .dsh-reader-root--quicklook .dsh-reader-next { margin: 30px auto 14px; padding: 0 22px; }
+      .dsh-reader-root--quicklook .dsh-reader-empty { padding: 16px; gap: 9px; }
+      .dsh-reader-root--quicklook .dsh-reader-hint { max-width: 360px; }
+      .dsh-reader-root--quicklook .dsh-reader-bgpanel { top: 44px; right: 8px; width: min(288px, calc(100% - 16px)); }
+      .dsh-reader-toc-scrim { position: absolute; inset: 0; z-index: 24; background: rgba(0,0,0,0.12); }
+      .dsh-reader-root--quicklook .dsh-reader-toc-scroller { position: absolute; z-index: 25; top: 0; bottom: 0; left: 0; width: min(272px, 82%); flex: none; box-shadow: 8px 0 24px rgba(0,0,0,0.18); border-right: 1px solid; }
+    `;
+
+    // The trigger renders inside DSH's conversation header before Reader itself is mounted.
+    const QUICKLOOK_TRIGGER_CSS = `
+      .dsh-reader-quicklook-trigger { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 12px; line-height: 1; cursor: pointer; opacity: 0.78; white-space: nowrap; }
+      .dsh-reader-quicklook-trigger:hover { background: rgba(127,127,127,0.16); opacity: 1; }
+      .dsh-reader-quicklook-trigger:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; opacity: 1; }
+      .dsh-reader-quicklook-trigger svg { flex: none; }
     `;
 
     /* --------------------------------- widgets -------------------------------- */
@@ -1797,12 +1840,42 @@ window.__ModuleLoader__.load({
       const active = props && props.active;
       return h(
         'svg',
-        { width: size, height: size, viewBox: '0 0 64 64', 'aria-hidden': true, style: { display: 'block' } },
+        {
+          width: size,
+          height: size,
+          viewBox: '0 0 64 64',
+          'aria-hidden': true,
+          className: props && props.className,
+          style: { display: 'block' },
+        },
         h('rect', { x: 6, y: 10, width: 52, height: 44, rx: 7, fill: active ? '#2f6f6a' : 'currentColor', opacity: active ? 1 : 0.82 }),
         h('rect', { x: 10, y: 14, width: 44, height: 36, rx: 4, fill: '#f7f3e8' }),
         h('path', { d: 'M33 14v36', stroke: '#cfc6b2', strokeWidth: 2 }),
         h('path', { d: 'M16 22h11M16 28h11M16 34h9M37 22h11M37 28h11M37 34h9', stroke: '#5d6b66', strokeWidth: 2.2, strokeLinecap: 'round' }),
         h('path', { d: 'M33 15v34', stroke: '#2f6f6a', strokeWidth: 2.4, strokeLinecap: 'round' }),
+      );
+    }
+
+    /** Neutral document glyph used by the compact Quick Look surface and its session-header control. */
+    function QuickLookGlyph(props) {
+      const size = (props && props.size) || 22;
+      return h(
+        'svg',
+        {
+          width: size,
+          height: size,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.7,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+          className: props && props.className,
+          style: { display: 'block' },
+        },
+        h('rect', { x: 4.5, y: 3.5, width: 15, height: 17, rx: 2.2 }),
+        h('path', { d: 'M8.2 8.2h7.6M8.2 12h7.6M8.2 15.8h4.8' }),
       );
     }
 
@@ -1874,7 +1947,8 @@ window.__ModuleLoader__.load({
       );
     });
 
-    function ReaderPanel() {
+    function ReaderPanel(props) {
+      const quicklook = !!(props && props.quicklook);
       const [settings, setSettings] = useState(loadSettings);
       const [fonts, setFonts] = useState([]);
       const [book, setBook] = useState(null);
@@ -1883,7 +1957,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('');
       const [busy, setBusy] = useState(false);
       const [showBar, setShowBar] = useState(true);
-      const [showToc, setShowToc] = useState(settings.tocOpen);
+      const [showToc, setShowToc] = useState(quicklook ? false : settings.tocOpen);
       const [focus, setFocus] = useState(false);
       const [jump, setJump] = useState('');
       const [bgUrl, setBgUrl] = useState('');
@@ -1908,6 +1982,7 @@ window.__ModuleLoader__.load({
       const programmaticTimerRef = useRef(null);
       const hintTimerRef = useRef(null);
       const latestRef = useRef({ book: null, chapterIdx: 0 });
+      const latestScrollTopRef = useRef(0);
       const chapterCacheRef = useRef(new Map());
 
       function cachedChapter(bookValue, idx) {
@@ -2037,12 +2112,12 @@ window.__ModuleLoader__.load({
           if (event.key === 'Escape') {
             setFocus(false);
             setShowBar(true);
-            setShowToc(settings.tocOpen);
+            setShowToc(quicklook ? false : settings.tocOpen);
           }
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-      }, [focus, settings.tocOpen]);
+      }, [focus, settings.tocOpen, quicklook]);
 
       // Keep the latest reading position in a ref for scroll/pagehide persistence.
       useEffect(() => {
@@ -2098,6 +2173,7 @@ window.__ModuleLoader__.load({
             el.scrollTop = target;
             pendingScrollRef.current = null;
             lastTopRef.current = target;
+            latestScrollTopRef.current = target;
             lastScrollRef.current = { ts: 0, dir: 0 };
             if (programmaticTimerRef.current) window.clearTimeout(programmaticTimerRef.current);
             programmaticTimerRef.current = window.setTimeout(() => {
@@ -2113,6 +2189,7 @@ window.__ModuleLoader__.load({
       function onScrollBody() {
         if (!book) return;
         const top = mainRef.current ? mainRef.current.scrollTop : 0;
+        latestScrollTopRef.current = top;
         if (programmaticScrollRef.current) {
           // Landing on the bottom of the previous chapter is programmatic; it
           // must not be mistaken for a downward gesture that triggers auto-next.
@@ -2136,11 +2213,28 @@ window.__ModuleLoader__.load({
         const flush = () => {
           const latest = latestRef.current;
           if (latest.book) {
-            saveLastState(latest.book, latest.chapterIdx, mainRef.current ? mainRef.current.scrollTop : 0);
+            saveLastState(latest.book, latest.chapterIdx, latestScrollTopRef.current);
           }
         };
         window.addEventListener('pagehide', flush);
         return () => window.removeEventListener('pagehide', flush);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, []);
+
+      // Right-sidebar quick-view panes may unmount whenever the session changes,
+      // a tab is hidden or the sidebar collapses. Flush the latest position and
+      // release pending timers so the next pane/restart resumes exactly here.
+      useEffect(() => {
+        return () => {
+          if (saveTimerRef.current) {
+            window.clearTimeout(saveTimerRef.current);
+            saveTimerRef.current = null;
+          }
+          if (programmaticTimerRef.current) window.clearTimeout(programmaticTimerRef.current);
+          if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
+          const latest = latestRef.current;
+          if (latest.book) saveLastState(latest.book, latest.chapterIdx, latestScrollTopRef.current);
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, []);
 
@@ -2250,7 +2344,7 @@ window.__ModuleLoader__.load({
         // Persist where we were in the previous document before switching.
         const previous = latestRef.current.book;
         if (previous) {
-          saveLastState(previous, latestRef.current.chapterIdx, mainRef.current ? mainRef.current.scrollTop : 0);
+          saveLastState(previous, latestRef.current.chapterIdx, latestScrollTopRef.current);
         }
         setBusy(true);
         setError('');
@@ -2273,6 +2367,7 @@ window.__ModuleLoader__.load({
             setChapter(first);
             setError('');
             setBusy(false);
+            latestScrollTopRef.current = restore && restore.scrollTop > 0 ? restore.scrollTop : 0;
             if (restore && restore.scrollTop > 0) {
               pendingScrollRef.current = { idx: startIdx, scrollTop: restore.scrollTop };
             }
@@ -2334,6 +2429,7 @@ window.__ModuleLoader__.load({
           // Boundary hand-off: entering the previous chapter from below lands at
           // its end, so continued upward scrolling reads backwards seamlessly.
           pendingScrollRef.current = landBottom ? { idx: clamped, scrollTop: 'bottom' } : null;
+          latestScrollTopRef.current = 0;
           saveLastState(book, clamped, 0);
         } catch (e) {
           setError('读取章节失败：' + (e && e.message ? e.message : String(e)));
@@ -2371,13 +2467,106 @@ window.__ModuleLoader__.load({
         [chapter.body],
       );
 
+      /**
+        * Quick Look compact toolbar: occupies one slim row in DSH's right sidebar.
+        * Advanced full-screen controls (font list, chapter jump, wallpaper) stay
+        * in the main Reader panel while sharing the same settings and progress.
+       */
+      function renderQuickLookBar() {
+        const compact = 'dsh-reader-btn dsh-reader-btn--compact';
+        const style = { borderColor: p.border };
+        const presetIndex = Math.max(0, BG_PRESETS.findIndex((preset) => preset.id === settings.bg));
+        const cycleBackground = () => {
+          const next = BG_PRESETS[(presetIndex + 1) % BG_PRESETS.length];
+          setSettings({ ...settings, bg: next.id });
+        };
+        return El(
+          'div',
+          { className: 'dsh-reader-bar dsh-reader-bar--quicklook', style: { background: p.chrome, borderColor: p.border } },
+          El('button', {
+            className: compact,
+            style,
+            disabled: busy,
+            onClick: () => fileRef.current && fileRef.current.click(),
+            title: '打开本地书或文档（仅在本机解析，不上传）',
+          }, busy ? '…' : '打开'),
+          El('input', {
+            ref: fileRef,
+            type: 'file',
+            accept: '.epub,.txt,.md,.markdown,.docx,.doc,.pdf',
+            style: { display: 'none' },
+            onChange: onPickFile,
+          }),
+          El('button', {
+            className: compact,
+            style,
+            'data-active': recentOpen ? 'true' : 'false',
+            onClick: () => setRecentOpen((open) => !open),
+            title: '最近打开过的文件（可恢复到上次进度）',
+          }, '最近' + (recent.length ? ' ' + recent.length : '')),
+          El('button', {
+            className: compact,
+            style,
+            disabled: !book,
+            onClick: () => gotoChapter(chapterIdx - 1),
+            title: '上一章',
+          }, '上一章'),
+          El('button', {
+            className: compact,
+            style,
+            disabled: !book,
+            onClick: () => gotoChapter(chapterIdx + 1),
+            title: '下一章',
+          }, '下一章'),
+          El('button', {
+            className: compact,
+            style,
+            onClick: () => setSettings({ ...settings, fontSize: Math.max(12, settings.fontSize - 2) }),
+            title: '缩小字号',
+          }, 'A−'),
+          El('button', {
+            className: compact,
+            style,
+            onClick: () => setSettings({ ...settings, fontSize: Math.min(40, settings.fontSize + 2) }),
+            title: '放大字号',
+          }, 'A+'),
+          El('button', {
+            className: 'dsh-reader-swatch dsh-reader-swatch--cycle',
+            style: { background: p.bg, borderColor: p.border },
+            onClick: cycleBackground,
+            title: '切换阅读背景（当前：' + p.label + '）',
+            'aria-label': '切换阅读背景，当前' + p.label,
+          }),
+          El('button', {
+            className: compact,
+            style,
+            'data-active': tocVisible ? 'true' : 'false',
+            disabled: !book,
+            onClick: () => setShowToc(!showToc),
+            title: '显示或隐藏目录（在右侧栏内浮出，不挤压正文）',
+          }, '目录'),
+          El('button', {
+            className: compact,
+            style,
+            disabled: !book,
+            onClick: () => {
+              setFocus(true);
+              setShowBar(false);
+              setShowToc(false);
+            },
+            title: '隐藏工具栏和目录，只留正文（Esc 或右下角按钮恢复）',
+          }, '专注'),
+        );
+      }
+
       const barVisible = showBar;
       const tocVisible = showToc && !!book;
 
       return El(
         'div',
         {
-          className: 'dsh-reader-root',
+          className: 'dsh-reader-root' + (quicklook ? ' dsh-reader-root--quicklook' : ''),
+          'data-reader-mode': quicklook ? 'quicklook' : 'full',
           style: { background: p.bg, color: p.fg, position: 'relative' },
           onDragOver: (event) => event.preventDefault(),
           onDrop,
@@ -2407,7 +2596,7 @@ window.__ModuleLoader__.load({
             })
           : null,
         barVisible
-          ? El(
+          ? (quicklook ? renderQuickLookBar() : El(
               'div',
               { className: 'dsh-reader-bar', style: { background: p.chrome, borderColor: p.border } },
               El('button', {
@@ -2547,17 +2736,23 @@ window.__ModuleLoader__.load({
               book
                 ? El('span', { className: 'dsh-reader-progress' }, '第 ' + (chapterIdx + 1) + ' / ' + book.chapters.length + ' 章')
                 : null,
-            )
+            ))
           : null,
         error ? El('div', { className: 'dsh-reader-error' }, error) : null,
         El(
           'div',
           { className: 'dsh-reader-body' },
+          tocVisible && quicklook
+            ? El('div', { className: 'dsh-reader-toc-scrim', onClick: () => setShowToc(false) })
+            : null,
           tocVisible
             ? El(TocList, {
                 book,
                 chapterIdx,
-                onSelect: gotoChapter,
+                onSelect: (idx) => {
+                  gotoChapter(idx);
+                  if (quicklook) setShowToc(false);
+                },
                 chrome: p.chrome,
                 border: p.border,
               })
@@ -2633,19 +2828,25 @@ window.__ModuleLoader__.load({
               : El(
                   'div',
                   { className: 'dsh-reader-empty' },
-                  El(Icon, { size: 56 }),
-                  El('div', { style: { fontSize: '15px', fontWeight: 600 } }, '还没有打开书籍'),
+                  El(quicklook ? QuickLookGlyph : Icon, { size: quicklook ? 40 : 56 }),
+                  El('div', { style: { fontSize: quicklook ? 14 : 15, fontWeight: 600 } }, quicklook ? '速览' : '还没有打开书籍'),
                   El('button', {
                     className: 'dsh-reader-btn',
                     style: { borderColor: p.border },
                     onClick: () => fileRef.current && fileRef.current.click(),
                   }, '选择本地文件'),
                   El('div', { className: 'dsh-reader-hint' },
-                    '支持 EPUB / TXT / Markdown(.md) / Word(.docx/.doc) / PDF；图片扫描型 PDF 会直接按页显示原图。也可以把文件拖进面板；文件只在浏览器内解析，不会上传。',
-                    El('br'),
-                    '打开后可用工具栏切换字号与本机字体、更换阅读背景色；点「专注阅读」会隐藏工具栏和目录，只保留正文，按 Esc 或右下角按钮恢复。',
-                    El('br'),
-                    '字体列表来自浏览器可访问的本机字体；若未授权或浏览器不支持，会退回到常见字体探测结果。'),
+                    quicklook
+                      ? El(React.Fragment, null,
+                          '在右侧栏快速查看本地文档，不切换当前会话。支持 EPUB / TXT / Markdown / Word / PDF，仅在本机解析。',
+                          El('br'),
+                          '再次点击顶部「速览」可收起；刷新后恢复上次位置。')
+                      : El(React.Fragment, null,
+                          '支持 EPUB / TXT / Markdown(.md) / Word(.docx/.doc) / PDF；图片扫描型 PDF 会直接按页显示原图。也可以把文件拖进面板；文件只在浏览器内解析，不会上传。',
+                          El('br'),
+                          '打开后可用工具栏切换字号与本机字体、更换阅读背景色；点「专注阅读」会隐藏工具栏和目录，只保留正文，按 Esc 或右下角按钮恢复。',
+                          El('br'),
+                          '字体列表来自浏览器可访问的本机字体；若未授权或浏览器不支持，会退回到常见字体探测结果。')),
                   recent.length
                     ? El(
                         'div',
@@ -2859,7 +3060,7 @@ window.__ModuleLoader__.load({
                 onClick: () => {
                   setFocus(false);
                   setShowBar(true);
-                  setShowToc(settings.tocOpen);
+                  setShowToc(quicklook ? false : settings.tocOpen);
                 },
               }, '退出专注'),
             )
@@ -2867,7 +3068,63 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** Build the compact trigger rendered in every conversation's session header. */
+    function createQuickLookTrigger(ctx) {
+      return function QuickLookTrigger() {
+      const onClick = (event) => {
+        if (event && typeof event.preventDefault === 'function') event.preventDefault();
+        try {
+          toggleQuickLook(ctx.sidebarRight);
+        } catch (e) {
+          console.error('[dsh-reader] 速览面板打开失败：', e);
+        }
+      };
+      return El(
+        React.Fragment,
+        null,
+        El('style', null, QUICKLOOK_TRIGGER_CSS),
+        El(
+          'button',
+          {
+            type: 'button',
+            className: 'dsh-reader-quicklook-trigger',
+            'data-reader-quicklook-trigger': '',
+            'aria-label': '速览：在右侧边栏打开，不切换当前会话',
+            title: '速览 · 在右侧边栏打开，不离开当前会话（再次点击收起）',
+            onClick,
+          },
+          El(QuickLookGlyph, { size: 15 }),
+          El('span', null, '速览'),
+        ),
+        );
+      };
+    }
+
+    /** Right-sidebar Quick Look body; shares IndexedDB/settings with the main Reader panel. */
+    function QuickLookPane() {
+      return El(ReaderPanel, { quicklook: true });
+    }
+
+    const QUICKLOOK_TAB_DEFINITION = {
+      id: QUICKLOOK_TAB_ID,
+      kind: QUICKLOOK_TAB_KIND,
+      priority: 'extension',
+      // Do not keepMounted: only the active session should hold a document in memory.
+      keepMounted: false,
+      title: () => '速览',
+      guide: [
+        {
+          id: QUICKLOOK_GUIDE_ENTRY_ID,
+          order: QUICKLOOK_GUIDE_ORDER,
+          title: () => '速览',
+          description: () => '在右侧边栏快速查看本地文档，不离开当前会话',
+          icon: QuickLookGlyph,
+        },
+      ],
+    };
+
     function apply(ctx) {
+      const QuickLookTrigger = createQuickLookTrigger(ctx);
       ctx.slots.inject('sidebar.panellist', () =>
         ctx.slots.register(
           { name: 'sidebar.panellist', id: 'reader', order: 20, label: () => '阅读' },
@@ -2875,10 +3132,31 @@ window.__ModuleLoader__.load({
         ),
       );
       ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'reader' }, ReaderPanel));
+
+      // 速览：rc.4 右侧 Sidebar 的公开扩展席位。
+      // 1) 注册页面类型（右侧栏的“+”/引导页会生成入口卡片）。
+      ctx.effect(() => ctx.sidebarRightTabs.register(QUICKLOOK_TAB_DEFINITION), 'dsh-reader: quicklook tab type');
+      // 2) 注册该类型在每会话右侧栏中的正文。
+      ctx.effect(
+        () => ctx.slots.inject('sidebar.right.pane.tab', () =>
+          ctx.slots.register({ name: 'sidebar.right.pane.tab', key: QUICKLOOK_TAB_ID }, QuickLookPane),
+        ),
+        'dsh-reader: quicklook tab body',
+      );
+      // 3) 在每个会话头部工具区放一个紧凑入口，一键展开右侧栏阅读。
+      ctx.effect(
+        () => ctx.slots.inject('conversation.session.header.utilities', () =>
+          ctx.slots.register(
+            { name: 'conversation.session.header.utilities', id: QUICKLOOK_TRIGGER_ID, order: QUICKLOOK_TRIGGER_ORDER },
+            QuickLookTrigger,
+          ),
+        ),
+        'dsh-reader: quicklook session trigger',
+      );
     }
 
     return {
-      inject: ['slots'],
+      inject: ['slots', 'sidebarRightTabs', 'sidebarRight'],
       apply,
       /** Internal helpers, exposed for offline checks only. */
       __test: {
@@ -2897,6 +3175,10 @@ window.__ModuleLoader__.load({
         loadSettings,
         saveSettings,
         shouldTurnPrevious,
+        toggleQuickLook,
+        QUICKLOOK_TAB_ID,
+        QUICKLOOK_TAB_KIND,
+        QUICKLOOK_TRIGGER_ID,
       },
     };
   },

@@ -2,6 +2,23 @@
 
 本项目从 v2.0.0 起采用语义化版本；插件与桌面版共用版本号，但分别发布。
 
+## v2.3.0 — 2026-12-18
+
+### 新增：DSH 会话右侧边栏「速览」面板
+
+- 在每个会话头部右侧工具区注册低调的文档图标入口「速览」；点击通过官方 `ctx.sidebarRight.openTab('dsh-reader-quicklook')` 在当前会话右侧边栏展开紧凑文档面板，聊天主区域、消息流和输入框保持原位。再次点击时若「速览」是当前展开的活动标签则只关闭它；不会关闭终端、文件等其它活动标签。
+- 命名、视觉与内部标识全面中性化：会话按钮、右栏标签、引导卡片、空状态统一为「速览」，使用线条式文档轮廓图标而非书本或娱乐化暗示；内部改为 `quicklook` 语义（`@simon-sua/dsh-reader/quicklook`、`dsh-reader-quicklook`、`reader-quicklook`、`QuickLookGlyph`、`toggleQuickLook` 等），DOM 属性与日志同样不保留口语化代号。
+- 注册新右侧栏页面类型 `@simon-sua/dsh-reader/quicklook`（kind `dsh-reader-quicklook`，extension，`keepMounted:false`），带引导卡片「速览」，可从右栏添加/引导页发现；支持 DSH 右栏的停靠、分栏、浮窗、折叠及布局恢复。
+- 右栏专用紧凑 UI：默认隐藏目录；单行工具条包含打开、最近、上一章/下一章、字号增减、主题色点轮换、目录、专注。目录变为右栏内浮层抽屉带遮罩，选择章节自动收起，不压缩正文。仍支持全部 EPUB/TXT/Markdown/Word/PDF 解析、扫描 PDF 原图、进度、最近、背景、字体等共享设置。
+- 关闭/切换会话时可靠落盘：新增 `latestScrollTopRef` 与卸载 effect，清除待执行定时器并立即写入章节与滚动位置，修复右栏 pane 卸载可能把进度写回顶部的问题。
+- 资源按需：右栏类型不 `keepMounted`，仅活动会话持有速览面板；章节缓存仍≤6 章、目录窗口化、PDF 扫描图单页挂载，不在多个会话预开全书。
+- 离线注册测试升级：验证类型定义、引导元数据、右栏正文复用 `ReaderPanel` 的 `quicklook` 变体、每会话入口渲染、打开/关闭/重开及不误关其它标签；在真实 DSH Desktop 0.3.0-rc.4 的 Client Slots 检查中 `reader-quicklook` 与 `@simon-sua/dsh-reader/quicklook` 均已 active。
+
+### 版本与文档
+
+- 插件与桌面版版本号统一升到 **2.3.0**，重新发布 npm 格式 tgz 与 GitHub Release 产物；旧 v2.2.0 标签、发布附件及旧提交已撤回并以中性命名重写本次提交。
+- README、DEV、locale 元数据补充速览入口、行为、资源边界与真实运行时验证；桌面端功能无行为变化。
+
 ## v2.1.0 — 2026-12-18
 
 ### 兼容 DSH 0.3.0-rc.4

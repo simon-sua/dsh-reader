@@ -1,6 +1,6 @@
 # 把 Reader 发布到 DSH 插件市场
 
-> 适用版本：Reader **2.1.0**。规则核验日期：**2026-12-18**。市场由社区维护、规则会调整，正式提交前请以 [awesome-dsh-plugin 的 contributing.md](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md) 与 [dsh-market README](https://github.com/dsh-market/dsh-market#readme) 为准。
+> 适用版本：Reader **2.3.0**。规则核验日期：**2026-12-18**。市场由社区维护、规则会调整，正式提交前请以 [awesome-dsh-plugin 的 contributing.md](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md) 与 [dsh-market README](https://github.com/dsh-market/dsh-market#readme) 为准。
 
 ## 0. 先弄清两个不同的「发布」
 
@@ -18,7 +18,7 @@ DSH 生态**没有唯一官方市场**，插件上架通常由两件事组成，
 | 项目 | 状态 |
 | --- | --- |
 | 可发布的插件源码、锁定的 DSH 版本范围、离线测试 | ✅ 已完成，见仓库根 [package.json](../package.json)、[client.js](../client.js)、[DEV.md](../DEV.md)。 |
-| 带版本号的预构建 tgz、GitHub Release 三平台桌面产物 | ✅ 由本仓库 Release 工作流生成，见 [v2.1.0 Release](https://github.com/simon-sua/dsh-reader/releases/tag/v2.1.0)。 |
+| 带版本号的预构建 tgz、GitHub Release 三平台桌面产物 | ✅ 由本仓库 Release 工作流生成，见 [v2.3.0 Release](https://github.com/simon-sua/dsh-reader/releases/tag/v2.3.0)。 |
 | GitHub 仓库公开、topics（含 `dsh-plugin`）、条目草稿 | ✅ 仓库元数据与 [market 草稿](market/awesome-dsh-plugin.yml) 已准备。 |
 | `npm publish` | ⏳ **未执行**：当前环境 `npm whoami` 返回 `ENEEDAUTH`，需要你登录 npm 或提供有发布权限的 Granular Access Token。不要把令牌提交或发到公开 Issue。 |
 | 向 `awesome-dsh-plugin` 提 PR | ⏳ **未提交**：该目录自动校验要求仓库创建满 **1 天**；新仓库当天提交会被 CI 拒绝。请等满 24 小时后按第 3 步操作，并以你本人 GitHub 身份完成对外投稿。 |
@@ -47,36 +47,36 @@ npm publish --access public
 - `private` 已移除；`engines.dsh` 为 `^0.3.0-rc.4`（实际由运行中的 DSH 0.3.0-rc.4 核验）；`dsh.bundle.patch` 指向 `./cordis.patch.yml`，这是可安装 bundle 的必需声明，不能只保留 `dsh.client`。
 - 本项目无原生构建、无 `install`/`postinstall` 脚本，不要添加会触发构建授权的依赖。
 - 自动化发布可后续在 npmjs.com 为该包配置 Trusted Publisher（GitHub OIDC）或使用仅对该包有 publish 权限的 Granular Token，只存放在本地环境变量或 CI Secret 中，不写进仓库。第一次发布通常仍需在网页或 CLI 完成登录/2FA。
-- **验证发布成功要看 registry 的实际内容**，不要只看命令打印的 `+ @simon-sua/dsh-reader@2.1.0`：
+- **验证发布成功要看 registry 的实际内容**，不要只看命令打印的 `+ @simon-sua/dsh-reader@2.3.0`：
 
 ```powershell
 npm view "@simon-sua/dsh-reader" version dist-tags dist.tarball
 # 可选：检查拉下来的清单确实包含 dsh.bundle.patch
-npm view "@simon-sua/dsh-reader@2.1.0" dsh --json
+npm view "@simon-sua/dsh-reader@2.3.0" dsh --json
 ```
 
 若刚发布遇到新包占位/`tarball Not found`/镜像仍显示旧数据：等待几分钟后重新查询；国内镜像可尝试 `curl -X PUT https://registry.npmmirror.com/@simon-sua%2Fdsh-reader/sync`。在 tarball 真正可下载前不要提交目录 PR。
 
 ### 立即在 DSH 里试用
 
-优先用 DSH Desktop 的 **Plugins → Add plugin** 输入完整包名和版本 `@simon-sua/dsh-reader@2.1.0`；CLI 等价形式为：
+优先用 DSH Desktop 的 **Plugins → Add plugin** 输入完整包名和版本 `@simon-sua/dsh-reader@2.3.0`；CLI 等价形式为：
 
 ```bash
-dsh plugin --profile desktop add @simon-sua/dsh-reader@2.1.0
+dsh plugin --profile desktop add @simon-sua/dsh-reader@2.3.0
 ```
 
-社区指南实测过：pnpm 可能**跳过发布不满 24 小时的最新版**，所以首次验收要显式写 `@2.1.0`。若本机没有 `dsh` 命令，直接用 DSH Desktop 的插件页即可。未发布 npm 前，也可先用 Release 附件 `dsh-reader-2.1.0.tgz` 或本地目录安装验证功能。
+社区指南实测过：pnpm 可能**跳过发布不满 24 小时的最新版**，所以首次验收要显式写 `@2.3.0`。若本机没有 `dsh` 命令，直接用 DSH Desktop 的插件页即可。未发布 npm 前，也可先用 Release 附件 `dsh-reader-2.3.0.tgz` 或本地目录安装验证功能。
 
 ## 2. 确认 GitHub Release 与仓库元数据
 
-发布页：<https://github.com/simon-sua/dsh-reader/releases/tag/v2.1.0>。附件应包含：
+发布页：<https://github.com/simon-sua/dsh-reader/releases/tag/v2.3.0>。附件应包含：
 
 | 资产 | 用途 |
 | --- | --- |
-| `dsh-reader-2.1.0.tgz` | DSH 插件包；也是目录条目 `tarball` 字段指向的预构建包。 |
-| `Reader-2.1.0-windows-x64.zip` | Windows 便携桌面版。 |
-| `Reader-2.1.0-macos-universal.zip`、`.dmg` | macOS Universal 桌面包（ad-hoc 签名，未公证）。 |
-| `Reader-2.1.0-linux-x86_64.tar.gz`、`Reader-2.1.0-linux-amd64.deb` | Linux 桌面版。 |
+| `dsh-reader-2.3.0.tgz` | DSH 插件包；也是目录条目 `tarball` 字段指向的预构建包。 |
+| `Reader-2.3.0-windows-x64.zip` | Windows 便携桌面版。 |
+| `Reader-2.3.0-macos-universal.zip`、`.dmg` | macOS Universal 桌面包（ad-hoc 签名，未公证）。 |
+| `Reader-2.3.0-linux-x86_64.tar.gz`、`Reader-2.3.0-linux-amd64.deb` | Linux 桌面版。 |
 | `SHA256SUMS.txt` | 所有附件 SHA-256。 |
 
 仓库 topics 已添加 `dsh-plugin`、`deepseek-harness`、`dsh`、`epub-reader`、`desktop-app`、`rust`、`egui`。其中 `dsh-plugin` 是目录与多个聚合站发现插件的关键标记。**不要**给仓库添加 `dsh` 之外的误导 topic 或夸张宣传语；维护者会逐项对照源码检查描述。
@@ -89,7 +89,7 @@ dsh plugin --profile desktop add @simon-sua/dsh-reader@2.1.0
 - [x] 有真实可运行的代码、README、MIT LICENSE、中英文 locale、图标；`npm test` 与桌面版构建/测试通过。
 - [x] 仓库 topics 含 `dsh-plugin`。
 - [ ] **仓库创建满 1 天（24 小时）**。此项由目录 CI 自动检查，不满足会直接红灯；到期后重跑即可，无需关闭重开。本仓库 `created_at` 为 `2026-12-18T04:25:50Z`（北京时间 2026-12-18 12:25:50），因此最早请在北京时间 **2026-12-19 12:26** 之后提交；可先运行 `gh api repos/simon-sua/dsh-reader --jq .created_at` 再确认。
-- [ ] 若走 npm 一键安装：`@simon-sua/dsh-reader@2.1.0` 在 registry 的 `dist-tags.latest` 与 tarball 均可解析。若不发 npm，草稿里的 `tarball:` 指向已上传的版本化 Release tgz，仍可供前端展示预构建安装来源。
+- [ ] 若走 npm 一键安装：`@simon-sua/dsh-reader@2.3.0` 在 registry 的 `dist-tags.latest` 与 tarball 均可解析。若不发 npm，草稿里的 `tarball:` 指向已上传的版本化 Release tgz，仍可供前端展示预构建安装来源。
 
 ### 3.2 只改一个文件
 
@@ -103,7 +103,7 @@ description:
   en: Offline reading panel inside DSH for EPUB, Markdown, plain text, Word and PDF, with themes, local fonts, focus mode and per-book progress.
   zh: 在 DSH 内离线阅读 EPUB、Markdown、纯文本、Word 与 PDF 的阅读面板，支持主题、本机字体、专注模式和按书保存进度。
 icon: https://raw.githubusercontent.com/simon-sua/dsh-reader/main/assets/icon-180.png
-tarball: https://github.com/simon-sua/dsh-reader/releases/download/v2.1.0/dsh-reader-2.1.0.tgz
+tarball: https://github.com/simon-sua/dsh-reader/releases/download/v2.3.0/dsh-reader-2.3.0.tgz
 ```
 
 - 不要写注释、不要改生成的 `README.md`/`README.zh.md`，也不要顺手改别人的条目；一个 PR 只新增这一个文件（规则上限是 3 条，但新增插件应一条一 PR）。
@@ -168,4 +168,4 @@ npm ci && node scripts/generate-readme.mjs
 - [awesome-dsh-plugin 贡献指南（本次核验的上游规则）](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md)
 - [dsh-market 仓库与其 README「提交你的插件」](https://github.com/dsh-market/dsh-market#readme)
 - 本机核验依据：`%USERPROFILE%\.dsh\profiles\desktop\node_modules\dshmarket\package.json` 版本 `1.88.2`；其 `README.zh.md` 列出精选目录来源与「请不要往本仓库提插件条目」。
-- 本仓库 [PUBLISHING 配套 PR 正文草稿](market/pr-body.md)、[发布说明](release-notes/v2.1.0.md)。
+- 本仓库 [PUBLISHING 配套 PR 正文草稿](market/pr-body.md)、[发布说明](release-notes/v2.3.0.md)。

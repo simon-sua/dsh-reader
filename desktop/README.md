@@ -1,4 +1,4 @@
-# Reader desktop v2.1.0
+# Reader desktop v2.3.0
 
 A focused, offline desktop reader for **Windows, macOS and Linux**, written in Rust with an `eframe/egui` interface. It is the cross-platform successor to the original Win32-only RichEdit sample; only the GUI layer was replaced — the zero-dependency EPUB/ZIP/DEFLATE/PDF engine evolved from that project.
 

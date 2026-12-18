@@ -1,4 +1,4 @@
-// Deterministic offline regressions for v2.1.0:
+// Deterministic offline regressions for v2.3.0:
 //   - modern + legacy text decoding (UTF-8 BOM, UTF-16, GBK via GB18030)
 //   - README / plain-text splitting after decoding
 //   - settings validation, including valid zero values for background crop & dimming

@@ -3,7 +3,7 @@
 # Usage: bash scripts/package-linux.sh [path-to-release-binary]
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-2.1.0}"
+VERSION="${VERSION:-2.3.0}"
 OUT="${OUT_DIR:-$ROOT/dist}"
 BIN="${1:-$ROOT/desktop/target/release/dsh-reader}"
 if [[ ! -f "$BIN" ]]; then echo "Desktop binary not found: $BIN" >&2; exit 1; fi
