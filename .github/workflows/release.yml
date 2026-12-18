@@ -1,0 +1,157 @@
+name: Release desktop and plugin
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  READER_VERSION: '2.0.0'
+
+jobs:
+  plugin:
+    name: Plugin package (npm pack)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Offline plugin regressions
+        run: npm test
+      - name: Pack DSH plugin
+        run: npm run pack:plugin
+      - name: Inspect tarball
+        run: tar -tzf dist/dsh-reader-${READER_VERSION}.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-tgz
+          path: dist/dsh-reader-${{ env.READER_VERSION }}.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Windows x64 portable
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust unit tests
+        run: cargo test --release --locked --manifest-path desktop/Cargo.toml
+      - name: Build release executable
+        run: cargo build --release --locked --manifest-path desktop/Cargo.toml
+      - name: Package portable zip
+        run: ./scripts/package-windows.ps1 -Binary desktop/target/release/dsh-reader.exe -Version $env:READER_VERSION -OutDir dist
+      - name: CLI smoke checks
+        shell: pwsh
+        run: |
+          ./desktop/target/release/dsh-reader.exe --version
+          ./desktop/target/release/dsh-reader.exe --check desktop/tests/fixtures/sample.epub dist/windows-epub.txt
+          if (-not (Select-String -Path dist/windows-epub.txt -Pattern 'chapters=2')) { throw 'EPUB smoke check failed' }
+          ./desktop/target/release/dsh-reader.exe --flat desktop/tests/fixtures/sample.txt dist/windows-txt.txt
+          if (-not (Select-String -Path dist/windows-txt.txt -Pattern 'chapters=2')) { throw 'TXT smoke check failed' }
+          Remove-Item dist/windows-epub.txt,dist/windows-txt.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/Reader-${{ env.READER_VERSION }}-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: Linux x86_64 tar.gz + deb
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev libgl1-mesa-dev libegl1-mesa-dev libwayland-dev pkg-config
+      - name: Rust unit tests
+        run: cargo test --release --locked --manifest-path desktop/Cargo.toml
+      - name: Build release executable
+        run: cargo build --release --locked --manifest-path desktop/Cargo.toml
+      - name: CLI smoke checks
+        run: |
+          ./desktop/target/release/dsh-reader --version
+          ./desktop/target/release/dsh-reader --check desktop/tests/fixtures/sample.epub /tmp/reader-epub.txt
+          grep -q 'chapters=2' /tmp/reader-epub.txt
+          ./desktop/target/release/dsh-reader --flat desktop/tests/fixtures/sample.md /tmp/reader-md.txt
+          grep -q 'chapters=3' /tmp/reader-md.txt
+      - name: Package tar.gz and .deb
+        run: VERSION="$READER_VERSION" OUT_DIR="$GITHUB_WORKSPACE/dist" bash scripts/package-linux.sh "$GITHUB_WORKSPACE/desktop/target/release/dsh-reader"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: |
+            dist/Reader-${{ env.READER_VERSION }}-linux-x86_64.tar.gz
+            dist/Reader-${{ env.READER_VERSION }}-linux-amd64.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    name: macOS universal app
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Add both Apple Silicon and Intel targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Rust unit tests
+        run: cargo test --release --locked --manifest-path desktop/Cargo.toml
+      - name: Build arm64 executable
+        run: cargo build --release --locked --target aarch64-apple-darwin --manifest-path desktop/Cargo.toml
+      - name: Build x86_64 executable
+        run: cargo build --release --locked --target x86_64-apple-darwin --manifest-path desktop/Cargo.toml
+      - name: Merge into a universal binary
+        run: |
+          mkdir -p desktop/target/universal
+          lipo -create \
+            desktop/target/aarch64-apple-darwin/release/dsh-reader \
+            desktop/target/x86_64-apple-darwin/release/dsh-reader \
+            -output desktop/target/universal/dsh-reader
+          lipo -info desktop/target/universal/dsh-reader
+          ./desktop/target/universal/dsh-reader --version
+      - name: Build Reader.app, zip and dmg
+        run: VERSION="$READER_VERSION" OUT_DIR="$GITHUB_WORKSPACE/dist" bash scripts/package-macos.sh "$GITHUB_WORKSPACE/desktop/target/universal/dsh-reader"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal
+          path: |
+            dist/Reader-${{ env.READER_VERSION }}-macos-universal.zip
+            dist/Reader-${{ env.READER_VERSION }}-macos-universal.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: [plugin, windows, linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: List and checksum release assets
+        working-directory: dist
+        run: |
+          ls -lh
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --title "Reader ${TAG#v}" --notes-file "docs/release-notes/$TAG.md"
+          fi
+          gh release view "$TAG" --json url,name,assets --jq '{url,name,assets:[.assets[].name]}'

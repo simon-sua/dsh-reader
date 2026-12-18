@@ -1,0 +1,65 @@
+{
+  "name": "@simon-sua/dsh-reader",
+  "version": "2.0.0",
+  "description": "Reader: an offline DSH reading panel for EPUB, TXT, Markdown, Word and PDF — with themes, wallpapers, local fonts, focus mode and per-book progress. The same repository ships a cross-platform desktop reader for Windows, macOS and Linux.",
+  "license": "MIT",
+  "author": "simon-sua",
+  "type": "module",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "reader",
+    "epub",
+    "pdf",
+    "markdown"
+  ],
+  "homepage": "https://github.com/simon-sua/dsh-reader#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/simon-sua/dsh-reader.git"
+  },
+  "bugs": {
+    "url": "https://github.com/simon-sua/dsh-reader/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.3"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node scripts/run-tests.cjs",
+    "pack:plugin": "node scripts/pack-plugin.mjs"
+  }
+}

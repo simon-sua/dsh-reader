@@ -1,0 +1,18 @@
+# Builds and caches
+/desktop/target/
+/target/
+/dist/
+node_modules/
+.npm-cache-tmp/
+*.tgz
+
+# Editors / operating systems
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Local runtime state (never commit reading history or local paths)
+state*.json
+*.tmp

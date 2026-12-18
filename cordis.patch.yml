@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-reader
+      name: '@simon-sua/dsh-reader'

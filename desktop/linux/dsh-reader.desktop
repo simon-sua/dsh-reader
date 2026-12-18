@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Reader
+Name[zh_CN]=Reader 阅读器
+Comment=Offline EPUB, PDF and document reader with themes, bookmarks and focus mode
+Comment[zh_CN]=离线阅读 EPUB、PDF 与文档，支持主题、书签与专注模式
+Exec=dsh-reader %u
+Icon=dsh-reader
+Terminal=false
+Categories=Office;Viewer;Literature;
+MimeType=application/epub+zip;application/pdf;text/plain;text/markdown;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/msword;
+StartupNotify=true
+StartupWMClass=dsh-reader
